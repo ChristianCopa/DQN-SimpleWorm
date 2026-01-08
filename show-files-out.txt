@@ -1,0 +1,914 @@
+📁 Rutas a inspeccionar:
+agent
+env
+evaluation
+training
+utils
+config.py
+main.py
+
+🎯 Extensiones permitidas:
+.py
+--------------------------------
+
+📁 Árbol de archivos en: agent
+--------------------------------
+agent
+├── __init__.py
+├── __pycache__
+│   ├── __init__.cpython-312.pyc
+│   └── q_agent.cpython-312.pyc
+├── policy.py
+└── q_agent.py
+
+2 directories, 5 files
+
+📄 Mostrando contenido de archivos en: agent
+--------------------------------
+
+===== Archivo: agent/policy.py =====
+
+
+===== Archivo: agent/q_agent.py =====
+from utils.constants import ACTIONS, BIN
+from collections import defaultdict
+import random
+from utils.persistence import qtable_factory
+
+"""
+JOBS:
+- Prepare QTable
+- Take actions (e-greedy)
+- Update QValues
+"""
+
+"""
+STATE:
+dx_norm, dy_norm ∈ [-1, 1]
+delta_dist_norm ∈ [-1, 1]
+last_action ∈ {0..4}
+energy_norm ∈ [0, 1]
+obst_* ∈ {0,1}
+"""
+
+
+class QAgent:
+    """
+    Q-Table:
+    Q[(dx_bin, dy_bin)][action] -> float
+    """
+    def __init__(self, q, alpha, gamma, epsilon):
+        self.actions = list(ACTIONS.keys())
+        self.q = q
+        self.alpha = alpha
+        self.gamma = gamma
+        self.epsilon = epsilon
+        self.bins = BIN
+        
+        # Q-table: state -> action -> value        
+        self.q = defaultdict(qtable_factory)
+        
+        # hald range for bins -11 -> [-5, 5]
+        self.half_bins = self.bins // 2
+
+    
+    """
+    We use 5:
+    Cuándo cambiar el rango
+        Mundo pequeño (≤10×10) → [-3, 3]
+        Mundo mediano (20×20) → [-5, 5]
+        Mundo grande (>40×40) → [-7, 7] o normalización + NN
+    """
+    def _discretize_state(self, state):
+        (
+            dx_norm,
+            dy_norm,
+            delta_dist_norm,
+            last_action,
+            energy_norm,
+            obst_up,
+            obst_down,
+            obst_left,
+            obst_right
+        ) = state
+        
+        dx_bin = int(round(dx_norm * self.half_bins))
+        dy_bin = int(round(dy_norm * self.half_bins))
+        
+        # clamp to valid range
+        dx_bin = max(-self.half_bins, min(self.half_bins, dx_bin))
+        dy_bin = max(-self.half_bins, min(self.half_bins, dy_bin))
+        
+        # delta distance bin (-1, 0, 1)
+        if delta_dist_norm > 0.01:
+            delta_bin = 1
+        elif delta_dist_norm < -0.01:
+            delta_bin = -1
+        else:
+            delta_bin = 0
+        
+        # energy bins (0..10)
+        energy_bin = int(round(energy_norm * 10))
+        energy_bin = max(0, min(10, energy_bin))
+        
+        # last action index
+        last_action_idx = self.actions.index(last_action)
+        
+        return (
+            dx_bin,
+            dy_bin,
+            delta_bin,
+            last_action_idx,
+            energy_bin,
+            obst_up,
+            obst_down,
+            obst_left,
+            obst_right
+        )
+
+    
+    def choose_action(self, state):
+        state_bin = self._discretize_state(state)
+        
+        # exploration 
+        if random.random() < self.epsilon:
+            return random.choice(self.actions)
+        
+        # explotation
+        q_state = self.q[state_bin]
+        
+        # is state neves sens use a random state
+        if not q_state:
+            return random.choice(self.actions)
+        
+        max_q = max(q_state.values())
+        best_actions = [a for a, v in q_state.items() if v == max_q] # [Actions, ...], saves a, from for with conditional
+        return random.choice(best_actions)
+
+        
+    def update(self, state, action, reward, next_state):
+        state_bin = self._discretize_state(state)
+        next_state_bin = self._discretize_state(next_state)
+        
+        current_q = self.q[state_bin][action]
+        
+        # best future value
+        next_q_values = self.q[next_state_bin]
+        if next_q_values:
+            best_future_q = max(next_q_values.values())
+        else:
+            best_future_q = 0.0
+            
+        # Q-learning target
+        target = reward + self.gamma * best_future_q
+        
+        # update rule
+        self.q[state_bin][action] = (
+            current_q + self.alpha * (target - current_q)
+        )
+
+===== Archivo: agent/__init__.py =====
+
+
+📁 Árbol de archivos en: env
+--------------------------------
+env
+├── __init__.py
+├── __pycache__
+│   ├── __init__.cpython-312.pyc
+│   ├── renderer.cpython-312.pyc
+│   └── world.cpython-312.pyc
+├── renderer.py
+└── world.py
+
+2 directories, 6 files
+
+📄 Mostrando contenido de archivos en: env
+--------------------------------
+
+===== Archivo: env/renderer.py =====
+import matplotlib.pyplot as plt
+import numpy as np
+import time
+
+
+class WormRenderer:
+    def __init__(self, env, tick_time=0.5):
+        self.env = env
+        self.tick_time = tick_time
+
+        # =========================
+        # FIGURE LAYOUT
+        # =========================
+        self.fig = plt.figure(figsize=(9, 5))
+        gs = self.fig.add_gridspec(1, 2, width_ratios=[4, 1])
+
+        # =========================
+        # WORLD AXIS (LEFT)
+        # =========================
+        self.ax_world = self.fig.add_subplot(gs[0])
+        self.ax_world.set_title("Worm RL Evaluation")
+
+        self.grid = np.zeros((env.height, env.width))
+
+        self.im = self.ax_world.imshow(
+            self.grid,
+            cmap="viridis",
+            vmin=0,
+            vmax=2
+        )
+
+        self.ax_world.set_xticks(range(env.width))
+        self.ax_world.set_yticks(range(env.height))
+        self.ax_world.grid(True)
+
+        # =========================
+        # ENERGY AXIS (RIGHT)
+        # =========================
+        self.ax_energy = self.fig.add_subplot(gs[1])
+        self.ax_energy.set_title("Energy")
+
+        self.max_energy = env.config["max_energy"]
+
+        self.ax_energy.set_ylim(0, self.max_energy)
+        self.ax_energy.set_xlim(0, 1)
+        self.ax_energy.set_xticks([])
+        self.ax_energy.set_ylabel("Energy")
+
+        # ⚠️ Inicializar en 0 (energy aún no existe)
+        self.energy_bar = self.ax_energy.bar(
+            0.5,
+            0,
+            width=0.6,
+            color="orange"
+        )[0]
+
+        plt.tight_layout()
+
+    # =========================
+    # GRID UPDATE
+    # =========================
+    def _update_grid(self):
+        self.grid.fill(0)
+        self.grid[self.env.food_y, self.env.food_x] = 1
+        self.grid[self.env.worm_y, self.env.worm_x] = 2
+
+    # =========================
+    # ENERGY UPDATE
+    # =========================
+    def _update_energy(self):
+        if not hasattr(self.env, "energy"):
+            return  # todavía no hay estado válido
+
+        energy = self.env.energy
+        self.energy_bar.set_height(energy)
+
+        if energy <= 0.3 * self.max_energy:
+            self.energy_bar.set_color("red")
+        else:
+            self.energy_bar.set_color("orange")
+
+        self.ax_energy.set_title(f"Energy: {int(energy)}")
+
+    # =========================
+    # RENDER STEP
+    # =========================
+    def render_step(self):
+        if not plt.fignum_exists(self.fig.number):
+            return # window closes
+        
+        self._update_grid()
+        self._update_energy()
+
+        self.im.set_data(self.grid)
+        plt.draw()
+        if(self.tick_time > 0.5):
+            plt.pause(0.001)
+        else:
+            plt.pause(0.0005)
+        
+        time.sleep(self.tick_time)
+
+    # =========================
+    # CLOSE
+    # =========================
+    def close(self):
+        plt.close(self.fig)
+
+
+===== Archivo: env/world.py =====
+import random
+from utils.constants import ACTIONS
+
+class WormWorld:
+    def __init__(self, width:int, height:int, config:dict):
+        """
+        config = {
+            "hit_wall_penalty": int,
+            "tick_penalty": int,
+            "eat_reward": int,
+            "stay_penalty": int,
+            "energy_step_cost":int,
+            "max_energy":int,
+            "energy_food_gain":int
+        }
+        """
+        self.actions = ACTIONS
+        self.width = width
+        self.height = height
+        self.config = config
+        
+    # returns (dx, dy)    
+    def reset(self):
+        self.worm_x = random.randint(0, self.width - 1)
+        self.worm_y = random.randint(0, self.height - 1)
+        
+        self.energy = self.config["max_energy"]
+        
+        self._spawn_food()
+        
+        self.last_action = "stay"
+        self.prev_dist = self._distance_to_food()
+        
+        return self._get_state()
+    
+    def _spawn_food(self):
+        food_x = random.randint(0, self.width - 1)
+        food_y = random.randint(0, self.height - 1)
+        
+        while self.worm_x == food_x and self.worm_y == food_y:
+            food_x = random.randint(0, self.width - 1)
+            food_y = random.randint(0, self.height - 1)
+            
+        self.food_x = food_x
+        self.food_y = food_y
+            
+        return (food_x, food_y)
+    
+    # return agent perception (dx, dy), normalized
+    def _get_state(self):
+        dx = self.food_x - self.worm_x
+        dy = self.food_y - self.worm_y
+        
+        dx_norm = dx / (self.width - 1)
+        dy_norm = dy / (self.height - 1)
+        
+        # walls
+        obst_up = 1 if self.worm_y == 0 else 0
+        obst_down = 1 if self.worm_y == self.height - 1 else 0
+        obst_left = 1 if self.worm_x == 0 else 0
+        obst_right = 1 if self.worm_x == self.width - 1 else 0
+        
+        energy_norm = self.energy / self.config["max_energy"]
+        
+        # delta distance norm
+        current_dist = self._distance_to_food()
+        delta_dist = self.prev_dist - current_dist
+        max_dist = self.width + self.height
+        delta_dist_norm = delta_dist / max_dist
+        
+        return (
+            dx_norm,
+            dy_norm,
+            delta_dist_norm,
+            self.last_action,
+            energy_norm,
+            obst_up,
+            obst_down,
+            obst_left,
+            obst_right,
+        )
+
+    def _distance_to_food(self):
+        dx = self.food_x - self.worm_x
+        dy = self.food_y - self.worm_y
+        return abs(dx) + abs(dy)  # Manhattan (mejor que Euclidiana aquí)
+
+    # returns state=(dx, dy), rewards, eat, done
+    def step(self, action:str):
+        action_name = action
+        action = self.actions[action]
+        self.energy -= self.config["energy_step_cost"]
+        
+        #rewards
+        reward = 0
+        # if die
+        done = False
+        #is eat
+        eat = False
+        
+        new_worm_x = self.worm_x + action[0]
+        new_worm_y = self.worm_y + action[1]
+        
+        # if move and hits the wall
+        if(new_worm_x >= self.width or new_worm_x < 0):
+            new_worm_x = self.worm_x
+            reward -= self.config["hit_wall_penalty"]
+            # die if hits the wall
+            # done = True
+        if(new_worm_y >= self.height or new_worm_y < 0):
+            new_worm_y = self.worm_y
+            reward -= self.config["hit_wall_penalty"]
+            # die if hits the wall
+            # done = True
+        
+        # if stay
+        if(new_worm_x == self.worm_x and new_worm_y == self.worm_y):
+            reward -= self.config["stay_penalty"]
+        
+        # if eat
+        if(new_worm_x == self.food_x and new_worm_y == self.food_y):
+            eat = True
+            reward += self.config["eat_reward"]
+            self._spawn_food()
+            
+            self.energy = min(
+                self.config["max_energy"],
+                self.energy + self.config["energy_food_gain"]
+            )
+
+        # if not eat
+        else:
+            reward -= self.config["tick_penalty"]
+            
+        self.worm_x = new_worm_x
+        self.worm_y = new_worm_y
+        
+        # death by energy depletion
+        if self.energy <= 0:
+            reward -= self.config["max_energy"]
+            done = True
+
+        self.last_action = action_name
+        self.prev_dist = self._distance_to_food()
+        
+        return (self._get_state(), reward, eat, done)
+
+===== Archivo: env/__init__.py =====
+
+
+📁 Árbol de archivos en: evaluation
+--------------------------------
+evaluation
+├── __pycache__
+│   └── evaluate.cpython-312.pyc
+└── evaluate.py
+
+2 directories, 2 files
+
+📄 Mostrando contenido de archivos en: evaluation
+--------------------------------
+
+===== Archivo: evaluation/evaluate.py =====
+from env.renderer import WormRenderer
+
+
+def evaluate_visual(
+    env,
+    agent,
+    episodes=5,
+    max_steps=500,
+    tick_time=0.5
+):
+    """
+    Visual evaluation using learned policy only.
+    """
+
+    agent.epsilon = 0.0  # pure exploitation
+
+    renderer = WormRenderer(env, tick_time=tick_time)
+
+    for episode in range(episodes):
+        print(f"Visual Episode {episode + 1}/{episodes}")
+
+        state = env.reset()
+
+        for step in range(max_steps):
+            action = agent.choose_action(state)
+
+            next_state, reward, eat, done = env.step(action)
+
+            renderer.render_step()
+
+            state = next_state
+
+            if done:
+                break
+
+    renderer.close()
+
+
+📁 Árbol de archivos en: training
+--------------------------------
+training
+├── __init__.py
+├── __pycache__
+│   ├── __init__.cpython-312.pyc
+│   ├── metrics.cpython-312.pyc
+│   └── train.cpython-312.pyc
+├── metrics.py
+└── train.py
+
+2 directories, 6 files
+
+📄 Mostrando contenido de archivos en: training
+--------------------------------
+
+===== Archivo: training/metrics.py =====
+import matplotlib.pyplot as plt
+
+
+def ema(values, window=50):
+    """
+    Exponential Moving Average.
+    """
+    if not values:
+        return []
+
+    alpha = 2 / (window + 1)
+    ema_values = [values[0]]
+
+    for i in range(1, len(values)):
+        ema_values.append(
+            alpha * values[i] + (1 - alpha) * ema_values[i - 1]
+        )
+
+    return ema_values
+
+
+def plot_metrics(
+    rewards,
+    steps,
+    foods,
+    ema_window=50
+):
+    episodes = range(1, len(rewards) + 1)
+
+    rewards_ema = ema(rewards, ema_window)
+    steps_ema = ema(steps, ema_window)
+    foods_ema = ema(foods, ema_window)
+
+    # 1 figure, 3 rows, 1 column
+    fig, axes = plt.subplots(3, 1, figsize=(10, 6))
+
+    # -------- Reward --------
+    axes[0].plot(episodes, rewards, alpha=0.3, label="Reward")
+    axes[0].plot(episodes, rewards_ema, label=f"EMA {ema_window}")
+    axes[0].set_title("Reward per Episode")
+    axes[0].set_ylabel("Total Reward")
+    axes[0].legend()
+    axes[0].grid(True)
+
+    # -------- Steps --------
+    axes[1].plot(episodes, steps, alpha=0.3, label="Steps")
+    axes[1].plot(episodes, steps_ema, label=f"EMA {ema_window}")
+    axes[1].set_title("Steps per Episode")
+    axes[1].set_ylabel("Steps")
+    axes[1].legend()
+    axes[1].grid(True)
+
+    # -------- Foods --------
+    axes[2].plot(episodes, foods, alpha=0.3, label="Foods")
+    axes[2].plot(episodes, foods_ema, label=f"EMA {ema_window}")
+    axes[2].set_title("Foods Eaten per Episode")
+    axes[2].set_xlabel("Episode")
+    axes[2].set_ylabel("Foods")
+    axes[2].legend()
+    axes[2].grid(True)
+
+    plt.tight_layout()
+    plt.show()
+    plt.close(fig)
+
+
+===== Archivo: training/train.py =====
+def train(
+    env,
+    agent,
+    episodes: int,
+    max_steps: int,
+    epsilon_min: float,
+    epsilon_decay: float
+):
+    """
+    Train a Q-learning agent in the given environment.
+
+    Returns:
+        rewards_per_episode
+        steps_per_episode
+        foods_per_episode
+    """
+
+    rewards_per_episode = []
+    steps_per_episode = []
+    foods_per_episode = []
+
+    for episode in range(episodes):
+
+        state = env.reset()
+
+        total_reward = 0.0
+        steps = 0
+        foods = 0
+
+        for step in range(max_steps):
+
+            action = agent.choose_action(state)
+
+            next_state, reward, eat, done = env.step(action)
+
+            agent.update(state, action, reward, next_state)
+
+            total_reward += reward
+            steps += 1
+            if eat:
+                foods += 1
+
+            state = next_state
+
+            if done:
+                break
+
+        # decay epsilon (once per episode)
+        agent.epsilon = max(
+            epsilon_min,
+            agent.epsilon * epsilon_decay
+        )
+
+        rewards_per_episode.append(total_reward)
+        steps_per_episode.append(steps)
+        foods_per_episode.append(foods)
+
+        # simple logging (optional)
+        if (episode + 1) % 100 == 0:
+            print(
+                f"Episode {episode+1} | "
+                f"Reward: {total_reward:.2f} | "
+                f"Steps: {steps} | "
+                f"Foods: {foods} | "
+                f"Epsilon: {agent.epsilon:.3f}"
+            )
+
+    return rewards_per_episode, steps_per_episode, foods_per_episode
+
+
+===== Archivo: training/__init__.py =====
+
+
+📁 Árbol de archivos en: utils
+--------------------------------
+utils
+├── __pycache__
+│   ├── constants.cpython-312.pyc
+│   └── persistence.cpython-312.pyc
+├── constants.py
+└── persistence.py
+
+2 directories, 4 files
+
+📄 Mostrando contenido de archivos en: utils
+--------------------------------
+
+===== Archivo: utils/constants.py =====
+ACTIONS = {
+    "up":(0,-1),
+    "down":(0,1),
+    "left":(-1,0),
+    "right":(1,0),
+    "stay":(0,0)
+}
+BIN = 31 # -5...5 or [-5, 5] domain, default 11
+
+===== Archivo: utils/persistence.py =====
+import os
+import pickle
+from collections import defaultdict
+
+
+def save_qtable(qtable, path: str):
+    """
+    Save Q-table to disk using pickle.
+
+    Args:
+        qtable: defaultdict(lambda: defaultdict(float))
+        path: file path (e.g. "qtable.pkl")
+    """
+    if qtable is None:
+        raise ValueError("Q-table is None, nothing to save")
+
+    # Ensure directory exists
+    directory = os.path.dirname(path)
+    if directory and not os.path.exists(directory):
+        os.makedirs(directory, exist_ok=True)
+
+    with open(path, "wb") as f:
+        pickle.dump(qtable, f)
+
+    print(f"[Persistence] Q-table saved to {path}")
+
+
+def load_qtable(path: str):
+    """
+    Load Q-table from disk.
+
+    Args:
+        path: file path (e.g. "qtable.pkl")
+
+    Returns:
+        qtable or None if file does not exist
+    """
+    if not os.path.exists(path):
+        print(f"[Persistence] No Q-table found at {path}")
+        return None
+
+    with open(path, "rb") as f:
+        qtable = pickle.load(f)
+
+    # Safety check (optional but recommended)
+    if not isinstance(qtable, defaultdict):
+        print("[Persistence] Warning: loaded object is not defaultdict")
+
+    print(f"[Persistence] Q-table loaded from {path}")
+    return qtable
+
+
+def qtable_exists(path: str) -> bool:
+    """
+    Check if a Q-table file exists.
+
+    Args:
+        path: file path
+
+    Returns:
+        True if exists, False otherwise
+    """
+    return os.path.exists(path)
+
+def qtable_factory():
+    return defaultdict(float)
+
+📁 Árbol de archivos en: config.py
+--------------------------------
+config.py  [error opening dir]
+
+0 directories, 1 file
+
+📄 Mostrando contenido de archivos en: config.py
+--------------------------------
+
+===== Archivo: config.py =====
+
+
+📁 Árbol de archivos en: main.py
+--------------------------------
+main.py  [error opening dir]
+
+0 directories, 1 file
+
+📄 Mostrando contenido de archivos en: main.py
+--------------------------------
+
+===== Archivo: main.py =====
+import os
+
+from env.world import WormWorld
+from agent.q_agent import QAgent
+from training.train import train
+from training.metrics import plot_metrics
+from utils.persistence import load_qtable, save_qtable, qtable_exists
+from evaluation.evaluate import evaluate_visual
+
+
+QTABLE_PATH = "qtable.pkl"
+
+
+def main():
+
+    # =========================
+    # GLOBAL CONFIGURATION
+    # =========================
+    EPISODES = 10          # >500 = training | <=500 = evaluation
+    MAX_STEPS = 1000
+
+    ALPHA = 0.1
+    GAMMA = 0.75
+
+    EPSILON_START = 1.0
+    EPSILON_MIN = 0.05
+    EPSILON_DECAY = 0.995
+
+    # =========================
+    # ENVIRONMENT CONFIG
+    # =========================
+    width = 50
+    height = 50
+    
+    max_energy = 4 * (width + height)
+    
+    env_config = {
+        "hit_wall_penalty": 5,
+        "tick_penalty": 0.01,
+        "eat_reward": int((width + height) / 2),
+        "stay_penalty": 0.01,
+        "max_energy": max_energy,
+        "energy_step_cost": 1,
+        "energy_food_gain": int(0.375 * max_energy)
+    }
+
+    env = WormWorld(
+        width,
+        height,
+        config=env_config
+    )
+
+    # =========================
+    # MODE DECISION
+    # =========================
+    is_training = EPISODES > 500
+
+    # =========================
+    # LOAD Q-TABLE (IF EXISTS)
+    # =========================
+    qtable = None
+    if qtable_exists(QTABLE_PATH):
+        qtable = load_qtable(QTABLE_PATH)
+
+    # =========================
+    # AGENT INITIALIZATION
+    # =========================
+    agent = QAgent(
+        q=qtable,
+        alpha=ALPHA,
+        gamma=GAMMA,
+        epsilon=EPSILON_START if is_training else 0.0
+    )
+
+    # If a Q-table was loaded, inject it
+    if qtable is not None:
+        agent.q = qtable
+
+    # =========================
+    # TRAINING MODE
+    # =========================
+    if is_training:
+        print("=== TRAINING MODE ===")
+
+        rewards, steps, foods = train(
+            env=env,
+            agent=agent,
+            episodes=EPISODES,
+            max_steps=MAX_STEPS,
+            epsilon_min=EPSILON_MIN,
+            epsilon_decay=EPSILON_DECAY
+        )
+
+        save_qtable(agent.q, QTABLE_PATH)
+
+        plot_metrics(
+            rewards=rewards,
+            steps=steps,
+            foods=foods,
+            ema_window=50
+        )
+
+    # =========================
+    # EVALUATION MODE
+    # =========================
+    else:
+        print("=== EVALUATION MODE ===")
+
+        """rewards, steps, foods = train(
+            env=env,
+            agent=agent,
+            episodes=EPISODES,
+            max_steps=MAX_STEPS,
+            epsilon_min=0.0,
+            epsilon_decay=1.0
+        )"""
+        
+        env = WormWorld(
+            width=50,
+            height=50,
+            config=env_config
+        )
+        env.reset()
+        
+        evaluate_visual(
+            env=env,
+            agent=agent,
+            episodes=1,        # SOLO 5
+            max_steps=500,
+            tick_time=0.005      # 0.5 segundos por tick
+        )
+
+        """plot_metrics(
+            rewards=rewards,
+            steps=steps,
+            foods=foods,
+            ema_window=50
+        )"""
+
+
+if __name__ == "__main__":
+    main()
+
