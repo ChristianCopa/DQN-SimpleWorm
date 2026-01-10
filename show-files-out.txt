@@ -512,14 +512,14 @@ class WormWorld:
             "energy_step_cost":int,
             "max_energy":int,
             "energy_food_gain":int
-            "food_spawn":int
+            # "food_spawn":int
         }
         """
         self.actions = ACTIONS
         self.width = width
         self.height = height
         self.config = config
-        self.foods = []
+        # self.foods = []
         
     # returns (dx, dy)    
     def reset(self):
@@ -528,7 +528,7 @@ class WormWorld:
         
         self.energy = self.config["max_energy"]        
         
-        self.food_count = 0
+        # self.food_count = 0
         
         self._spawn_food()
         
@@ -548,13 +548,13 @@ class WormWorld:
         self.food_x = food_x
         self.food_y = food_y
         
-        # add to self.foods
+        """# add to self.foods
         # verify if not one foods over other
         
         self.food_count += 1
         
         while self.food_count < self.config["food_spawn"]:
-            self._spawn_food()
+            self._spawn_food()"""
             
         return (food_x, food_y)
     
@@ -1457,8 +1457,8 @@ def main():
     # =========================
     # ENVIRONMENT CONFIG
     # =========================
-    width = 70
-    height = 70
+    width = 30
+    height = 30
 
     max_energy = 4 * (width + height)
 
@@ -1470,7 +1470,7 @@ def main():
         "max_energy": max_energy,
         "energy_step_cost": 1,
         "energy_food_gain": int(0.5 * max_energy), # 0.375 by default
-        "food_spawn": min(max(int(((width + height) / 2) / 35), 1), 10) # 1 by default < 50 always 1
+        # "food_spawn": min(max(int(((width + height) / 2) / 35), 1), 10) # 1 by default < 50 always 1
     }
 
     env = WormWorld(
