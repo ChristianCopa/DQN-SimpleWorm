@@ -6,6 +6,7 @@ training
 utils
 config.py
 main.py
+main_dqn.py
 
 🎯 Extensiones permitidas:
 .py
@@ -18,18 +19,216 @@ agent
 ├── __pycache__
 │   ├── __init__.cpython-312.pyc
 │   └── q_agent.cpython-312.pyc
-├── policy.py
-└── q_agent.py
+├── dqn
+│   ├── __pycache__
+│   │   ├── dqn_agent.cpython-312.pyc
+│   │   ├── network.cpython-312.pyc
+│   │   └── replay_buffer.cpython-312.pyc
+│   ├── dqn_agent.py
+│   ├── network.py
+│   └── replay_buffer.py
+└── q
+    ├── policy.py
+    └── q_agent.py
 
-2 directories, 5 files
+5 directories, 11 files
 
 📄 Mostrando contenido de archivos en: agent
 --------------------------------
 
-===== Archivo: agent/policy.py =====
+===== Archivo: agent/dqn/dqn_agent.py =====
+import random
+import torch
+import torch.nn as nn
+import numpy as np
+
+from utils.constants import ACTIONS, LEARN_EVERY
+from agent.dqn.network import QNetwork
+from agent.dqn.replay_buffer import ReplayBuffer
 
 
-===== Archivo: agent/q_agent.py =====
+class DQNAgent:
+    def __init__(
+        self,
+        state_dim: int,
+        gamma: float,
+        epsilon: float,
+        lr: float = 1e-3,
+        buffer_size: int = 50_000,
+        batch_size: int = 64,
+        target_update_steps: int = 1000
+    ):
+        self.learn_every = LEARN_EVERY
+        self.total_steps = 0
+        self.actions = list(ACTIONS.keys())
+        
+        self.action_dim = len(self.actions)
+        self.state_dim = state_dim
+
+        self.gamma = gamma
+        self.epsilon = epsilon
+        self.batch_size = batch_size
+        self.target_update_steps = target_update_steps
+
+        self.device = torch.device("cpu")
+
+        # Networks
+        self.q_net = QNetwork(state_dim, self.action_dim).to(self.device)
+        self.target_net = QNetwork(state_dim, self.action_dim).to(self.device)
+        self.target_net.load_state_dict(self.q_net.state_dict())
+        self.target_net.eval()
+
+        self.optimizer = torch.optim.Adam(self.q_net.parameters(), lr=lr)
+        self.loss_fn = nn.MSELoss()
+
+        self.replay_buffer = ReplayBuffer(buffer_size)
+
+        self.learn_step_counter = 0
+
+    # -------------------------
+    # STATE ENCODING
+    # -------------------------
+    def encode_state(self, state):
+        (
+            dx_norm,
+            dy_norm,
+            delta_dist_norm,
+            last_action,
+            energy_norm,
+            obst_up,
+            obst_down,
+            obst_left,
+            obst_right
+        ) = state
+
+        last_action_onehot = [0.0] * self.action_dim
+        last_action_onehot[self.actions.index(last_action)] = 1.0
+
+        return np.array([
+            dx_norm,
+            dy_norm,
+            delta_dist_norm,
+            energy_norm,
+            obst_up,
+            obst_down,
+            obst_left,
+            obst_right,
+            *last_action_onehot
+        ], dtype=np.float32)
+
+    # -------------------------
+    # ACTION SELECTION
+    # -------------------------
+    def choose_action(self, state):
+        if random.random() < self.epsilon:
+            return random.choice(self.actions)
+
+        state_vec = self.encode_state(state)
+        state_tensor = torch.tensor(state_vec).unsqueeze(0)
+
+        with torch.no_grad():
+            q_values = self.q_net(state_tensor)
+
+        action_idx = torch.argmax(q_values, dim=1).item()
+        return self.actions[action_idx]
+
+    # -------------------------
+    # EXPERIENCE
+    # -------------------------
+    def store_transition(self, state, action, reward, next_state, done):
+        self.replay_buffer.push(
+            self.encode_state(state),
+            self.actions.index(action),
+            reward,
+            self.encode_state(next_state),
+            done
+        )
+
+    # -------------------------
+    # LEARNING
+    # -------------------------
+    def learn(self):
+        self.total_steps += 1
+
+        if self.total_steps % self.learn_every != 0:
+            return
+
+        if len(self.replay_buffer) < self.batch_size:
+            return
+
+        states, actions, rewards, next_states, dones = self.replay_buffer.sample(self.batch_size)
+
+        states = torch.from_numpy(np.array(states)).float()
+        next_states = torch.from_numpy(np.array(next_states)).float()
+
+        actions = torch.tensor(actions, dtype=torch.long).unsqueeze(1)
+        rewards = torch.tensor(rewards, dtype=torch.float32).unsqueeze(1)
+        dones = torch.tensor(dones, dtype=torch.float32).unsqueeze(1)
+
+        q_values = self.q_net(states).gather(1, actions)
+
+        with torch.no_grad():
+            next_actions = self.q_net(next_states).argmax(1, keepdim=True)
+            next_q = self.target_net(next_states).gather(1, next_actions)
+            target = rewards + self.gamma * next_q * (1 - dones)
+
+        loss = self.loss_fn(q_values, target)
+
+        self.optimizer.zero_grad()
+        loss.backward()
+        self.optimizer.step()
+
+        self.learn_step_counter += 1
+
+        if self.learn_step_counter % self.target_update_steps == 0:
+            self.target_net.load_state_dict(self.q_net.state_dict())
+
+
+===== Archivo: agent/dqn/network.py =====
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+class QNetwork(nn.Module):
+    def __init__(self, state_dim: int, action_dim: int):
+        super().__init__()
+
+        self.fc1 = nn.Linear(state_dim, 128)
+        self.fc2 = nn.Linear(128, 128)
+        self.out = nn.Linear(128, action_dim)
+
+    def forward(self, x):
+        x = F.relu(self.fc1(x))
+        x = F.relu(self.fc2(x))
+        return self.out(x)
+
+
+===== Archivo: agent/dqn/replay_buffer.py =====
+import random
+from collections import deque
+
+
+class ReplayBuffer:
+    def __init__(self, capacity: int):
+        self.buffer = deque(maxlen=capacity)
+
+    def push(self, state, action, reward, next_state, done):
+        self.buffer.append((state, action, reward, next_state, done))
+
+    def sample(self, batch_size: int):
+        batch = random.sample(self.buffer, batch_size)
+        states, actions, rewards, next_states, dones = zip(*batch)
+        return states, actions, rewards, next_states, dones
+
+    def __len__(self):
+        return len(self.buffer)
+
+
+===== Archivo: agent/q/policy.py =====
+
+
+===== Archivo: agent/q/q_agent.py =====
 from utils.constants import ACTIONS, BIN
 from collections import defaultdict
 import random
@@ -298,6 +497,8 @@ class WormRenderer:
 
 ===== Archivo: env/world.py =====
 import random
+
+import numpy as np
 from utils.constants import ACTIONS
 
 class WormWorld:
@@ -311,19 +512,23 @@ class WormWorld:
             "energy_step_cost":int,
             "max_energy":int,
             "energy_food_gain":int
+            "food_spawn":int
         }
         """
         self.actions = ACTIONS
         self.width = width
         self.height = height
         self.config = config
+        self.foods = []
         
     # returns (dx, dy)    
     def reset(self):
         self.worm_x = random.randint(0, self.width - 1)
         self.worm_y = random.randint(0, self.height - 1)
         
-        self.energy = self.config["max_energy"]
+        self.energy = self.config["max_energy"]        
+        
+        self.food_count = 0
         
         self._spawn_food()
         
@@ -342,6 +547,14 @@ class WormWorld:
             
         self.food_x = food_x
         self.food_y = food_y
+        
+        # add to self.foods
+        # verify if not one foods over other
+        
+        self.food_count += 1
+        
+        while self.food_count < self.config["food_spawn"]:
+            self._spawn_food()
             
         return (food_x, food_y)
     
@@ -386,6 +599,8 @@ class WormWorld:
 
     # returns state=(dx, dy), rewards, eat, done
     def step(self, action:str):
+        dist_before = self._distance_to_food()
+
         action_name = action
         action = self.actions[action]
         self.energy -= self.config["energy_step_cost"]
@@ -434,13 +649,31 @@ class WormWorld:
         self.worm_x = new_worm_x
         self.worm_y = new_worm_y
         
-        # death by energy depletion
+        # -------------------------
+        # DISTANCE AFTER MOVE
+        # -------------------------
+        dist_after = self._distance_to_food()
+
+        # -------------------------
+        # SHAPING (CRÍTICO)
+        # -------------------------
+        # reward += np.clip(dist_before - dist_after, -1, 1) * 0.05
+        # En lugar de clip simple:
+        # SHAPING (CRÍTICO)
+        if not eat:  # Solo dar shaping si no comió
+            dist_reward = (dist_before - dist_after) * 0.2  # Más peso
+            reward += dist_reward
+        else:
+            # Bonus adicional por comer
+            reward += 5.0
+
         if self.energy <= 0:
             reward -= self.config["max_energy"]
             done = True
 
         self.last_action = action_name
-        self.prev_dist = self._distance_to_food()
+        self.prev_dist = dist_after
+
         
         return (self._get_state(), reward, eat, done)
 
@@ -504,15 +737,205 @@ training
 ├── __init__.py
 ├── __pycache__
 │   ├── __init__.cpython-312.pyc
+│   ├── live_metrics.cpython-312.pyc
 │   ├── metrics.cpython-312.pyc
 │   └── train.cpython-312.pyc
+├── dqn
+│   ├── __pycache__
+│   │   └── train.cpython-312.pyc
+│   └── train.py
+├── live_metrics.py
 ├── metrics.py
-└── train.py
+└── q
+    └── train.py
 
-2 directories, 6 files
+5 directories, 10 files
 
 📄 Mostrando contenido de archivos en: training
 --------------------------------
+
+===== Archivo: training/dqn/train.py =====
+from training.live_metrics import LiveMetricsPlot
+from utils.constants import LOGS_PER
+import os
+from datetime import datetime
+
+
+def train(
+    env,
+    agent,
+    episodes: int,
+    max_steps: int,
+    epsilon_min: float,
+    epsilon_decay: float
+):
+    rewards_per_episode = []
+    steps_per_episode = []
+    foods_per_episode = []
+    
+    rewards_per_episode_preview=[]
+    steps_per_episode_preview=[]
+    foods_per_episode_preview=[]
+    epsilons_per_episode = []
+    
+    plotter = LiveMetricsPlot(ema_window=50, episodes=episodes)
+
+    for episode in range(episodes):
+        state = env.reset()
+        total_reward = 0.0
+        steps = 0
+        foods = 0
+
+        for step in range(max_steps):
+            action = agent.choose_action(state)
+            next_state, reward, eat, done = env.step(action)
+
+            agent.store_transition(state, action, reward, next_state, done)
+            agent.learn()
+            
+            """if not done:
+                agent.epsilon = max(
+                    epsilon_min,
+                    agent.epsilon * epsilon_decay
+                )"""
+
+            total_reward += reward
+            steps += 1
+            if eat:
+                foods += 1
+
+            state = next_state
+            if done:
+                break
+
+        agent.epsilon = max(epsilon_min, agent.epsilon * epsilon_decay)
+
+        rewards_per_episode.append(total_reward)
+        steps_per_episode.append(steps)
+        foods_per_episode.append(foods)
+
+        if (episode + 1) % LOGS_PER == 0:
+            rewards_per_episode_preview.append(total_reward)
+            steps_per_episode_preview.append(steps)
+            foods_per_episode_preview.append(foods)
+            
+            epsilons_per_episode.append(agent.epsilon)
+            
+            plotter.update(
+                rewards_per_episode_preview,
+                steps_per_episode_preview,
+                foods_per_episode_preview,
+                epsilons_per_episode,
+                episode
+            )
+            
+            if (episode + 1) % (LOGS_PER*4) == 0:
+                print(
+                    f"Episode {episode+1} | "
+                    f"Reward: {total_reward:.2f} | "
+                    f"Steps: {steps} | "
+                    f"Foods: {foods} | "
+                    f"Epsilon: {agent.epsilon:.3f}"
+                )
+
+    return rewards_per_episode, steps_per_episode, foods_per_episode
+
+
+===== Archivo: training/live_metrics.py =====
+import matplotlib.pyplot as plt
+
+
+class LiveMetricsPlot:
+    def __init__(self, ema_window=50, episodes=1000):
+        self.ema_window = ema_window
+        self.episodes = episodes
+
+        self.fig, self.axes = plt.subplots(5, 1, figsize=(10, 6))
+        self.fig.suptitle("Training Metrics (Live)")
+        
+        # -------- Epsilon --------
+        self.epsilon_line, = self.axes[0].plot([], [], color="purple", label="Epsilon")
+        self.axes[0].set_title("Epsilon Decay")
+        self.axes[0].set_ylim(0.0, 1.05)
+        self.axes[0].set_xlabel("Episode")
+        self.axes[0].legend()
+        self.axes[0].grid(True)
+
+        # -------- Reward --------
+        self.reward_line, = self.axes[1].plot([], [], alpha=0.3, label="Reward")
+        self.reward_ema_line, = self.axes[1].plot([], [], label=f"EMA {ema_window}")
+        self.axes[1].set_title("Reward per Episode")
+        self.axes[1].legend()
+        self.axes[1].grid(True)
+
+        # -------- Steps --------
+        self.steps_line, = self.axes[2].plot([], [], alpha=0.3, label="Steps")
+        self.steps_ema_line, = self.axes[2].plot([], [], label=f"EMA {ema_window}")
+        self.axes[2].set_title("Steps per Episode")
+        self.axes[2].legend()
+        self.axes[2].grid(True)
+
+        # -------- Foods --------
+        self.foods_line, = self.axes[3].plot([], [], alpha=0.3, label="Foods")
+        self.foods_ema_line, = self.axes[3].plot([], [], label=f"EMA {ema_window}")
+        self.axes[3].set_title("Foods per Episode")
+        self.axes[3].legend()
+        self.axes[3].grid(True)
+        
+        # -------- Progress bar -----
+        self.progress = self.axes[4].barh(0,0, height=0.5)
+        self.axes[4].set_xlim(0,100)
+        self.axes[4].set_ylim(-1,1)
+        self.axes[4].set_yticks([])
+        self.axes[4].set_xlabel("Progress")
+        self.axes[4].grid(False)
+
+        plt.tight_layout()
+        plt.ion()
+        plt.show()
+
+    def ema(self, values):
+        if not values:
+            return []
+        alpha = 2 / (self.ema_window + 1)
+        ema_vals = [values[0]]
+        for i in range(1, len(values)):
+            ema_vals.append(alpha * values[i] + (1 - alpha) * ema_vals[i - 1])
+        return ema_vals
+
+    def update(self, rewards, steps, foods, epsilons, episode):
+        episodes = list(range(1, len(rewards) + 1))
+
+        rewards_ema = self.ema(rewards)
+        steps_ema = self.ema(steps)
+        foods_ema = self.ema(foods)
+
+        self.reward_line.set_data(episodes, rewards)
+        self.reward_ema_line.set_data(episodes, rewards_ema)
+
+        self.steps_line.set_data(episodes, steps)
+        self.steps_ema_line.set_data(episodes, steps_ema)
+
+        self.foods_line.set_data(episodes, foods)
+        self.foods_ema_line.set_data(episodes, foods_ema)
+
+        self.epsilon_line.set_data(episodes, epsilons)
+
+        for ax in self.axes[:-1]:
+            ax.relim()
+            ax.autoscale_view()
+
+        # Keep epsilon axis fixed
+        self.axes[0].set_ylim(0.0, 1.05)
+        
+        # Progress
+        progress = (episode / self.episodes)*100
+        self.progress[0].set_width(progress)
+        self.axes[4].set_title(f"{progress:.1f}%")
+
+        self.fig.canvas.draw_idle()
+        plt.pause(0.001)
+
 
 ===== Archivo: training/metrics.py =====
 import matplotlib.pyplot as plt
@@ -540,8 +963,10 @@ def plot_metrics(
     rewards,
     steps,
     foods,
-    ema_window=50
+    ema_window=50,
 ):
+    plt.ioff()
+
     episodes = range(1, len(rewards) + 1)
 
     rewards_ema = ema(rewards, ema_window)
@@ -577,11 +1002,11 @@ def plot_metrics(
     axes[2].grid(True)
 
     plt.tight_layout()
-    plt.show()
-    plt.close(fig)
+    
+    return plt, fig
 
 
-===== Archivo: training/train.py =====
+===== Archivo: training/q/train.py =====
 def train(
     env,
     agent,
@@ -670,6 +1095,8 @@ utils
 --------------------------------
 
 ===== Archivo: utils/constants.py =====
+LOGS_PER=50
+
 ACTIONS = {
     "up":(0,-1),
     "down":(0,1),
@@ -679,11 +1106,20 @@ ACTIONS = {
 }
 BIN = 31 # -5...5 or [-5, 5] domain, default 11
 
+# --------------
+# DQN
+# --------------
+
+LEARN_EVERY=8 # 4 by default
+
+
+
 ===== Archivo: utils/persistence.py =====
+from datetime import datetime
 import os
 import pickle
 from collections import defaultdict
-
+import torch
 
 def save_qtable(qtable, path: str):
     """
@@ -747,6 +1183,71 @@ def qtable_exists(path: str) -> bool:
 def qtable_factory():
     return defaultdict(float)
 
+
+# =========================
+# DQN MODEL PERSISTENCE
+# =========================
+
+def save_dqn(agent, path: str):
+    """
+    Save DQN agent (networks + optimizer).
+    """
+    directory = os.path.dirname(path)
+    if directory and not os.path.exists(directory):
+        os.makedirs(directory, exist_ok=True)
+
+    torch.save({
+        "q_net": agent.q_net.state_dict(),
+        "target_net": agent.target_net.state_dict(),
+        "optimizer": agent.optimizer.state_dict(),
+    }, path)
+
+    print(f"[Persistence] DQN model saved to {path}")
+
+
+def load_dqn(agent, path: str):
+    """
+    Load DQN agent (networks + optimizer).
+    """
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"DQN model not found at {path}")
+
+    checkpoint = torch.load(path, map_location=agent.device)
+
+    agent.q_net.load_state_dict(checkpoint["q_net"])
+    agent.target_net.load_state_dict(checkpoint["target_net"])
+    agent.optimizer.load_state_dict(checkpoint["optimizer"])
+
+    print(f"[Persistence] DQN model loaded from {path}")
+
+
+def dqn_exists(path: str) -> bool:
+    return os.path.exists(path)
+
+def save_train_graphs (env, episodes, fig):
+    # =========================
+    # SAVE FINAL METRICS GRAPH
+    # =========================
+    os.makedirs("models/dqn/graphs", exist_ok=True)
+
+    timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+
+    world_tag = f"{env.width}x{env.height}"
+    episodes_tag = f"ep{episodes}"
+
+    filename = (
+        f"{timestamp}."
+        f"{episodes_tag}."
+        f"{world_tag}."
+        f"maxE{env.config['max_energy']}.png"
+    )
+
+    save_path = os.path.join("models/dqn/graphs", filename)
+
+    fig.savefig(save_path, dpi=150, bbox_inches="tight")
+
+    print(f"[Graphs] Live metrics saved to {save_path}")
+
 📁 Árbol de archivos en: config.py
 --------------------------------
 config.py  [error opening dir]
@@ -772,14 +1273,14 @@ main.py  [error opening dir]
 import os
 
 from env.world import WormWorld
-from agent.q_agent import QAgent
-from training.train import train
+from agent.q.q_agent import QAgent
+from training.q.train import train
 from training.metrics import plot_metrics
 from utils.persistence import load_qtable, save_qtable, qtable_exists
 from evaluation.evaluate import evaluate_visual
 
 
-QTABLE_PATH = "qtable.pkl"
+QTABLE_PATH = "models/q/qtable.pkl"
 
 
 def main():
@@ -907,6 +1408,154 @@ def main():
             foods=foods,
             ema_window=50
         )"""
+
+
+if __name__ == "__main__":
+    main()
+
+
+📁 Árbol de archivos en: main_dqn.py
+--------------------------------
+main_dqn.py  [error opening dir]
+
+0 directories, 1 file
+
+📄 Mostrando contenido de archivos en: main_dqn.py
+--------------------------------
+
+===== Archivo: main_dqn.py =====
+from env.world import WormWorld
+from agent.dqn.dqn_agent import DQNAgent
+from training.dqn.train import train
+from training.metrics import plot_metrics
+from evaluation.evaluate import evaluate_visual
+from utils.persistence import save_dqn, load_dqn, dqn_exists, save_train_graphs
+
+DQN_MODEL_PATH = "models/dqn/dqn_worm.pt"
+
+def main():
+
+    # =========================
+    # GLOBAL CONFIGURATION
+    # =========================
+    EPISODES = 10000            # >500 = training | <=500 = evaluation
+    MAX_STEPS = 1000
+
+    # state:
+    # dx, dy, delta_dist, energy,
+    # obst_up, obst_down, obst_left, obst_right (8)
+    # + last_action one-hot (5)
+    STATE_DIM = 13
+
+    GAMMA = 0.75
+
+    EPSILON_START = 1.0
+    EPSILON_MIN = 0.5 # 0.2 by default
+    EPSILON_DECAY = 0.999
+
+
+    # =========================
+    # ENVIRONMENT CONFIG
+    # =========================
+    width = 70
+    height = 70
+
+    max_energy = 4 * (width + height)
+
+    env_config = {
+        "hit_wall_penalty": 10, # 5 by default
+        "tick_penalty": 0.01,
+        "eat_reward": int((width + height) / 1.5), # 2 by default
+        "stay_penalty": 0.5, #0.01 by default
+        "max_energy": max_energy,
+        "energy_step_cost": 1,
+        "energy_food_gain": int(0.5 * max_energy), # 0.375 by default
+        "food_spawn": min(max(int(((width + height) / 2) / 35), 1), 10) # 1 by default < 50 always 1
+    }
+
+    env = WormWorld(
+        width=width,
+        height=height,
+        config=env_config
+    )
+
+    # =========================
+    # MODE DECISION
+    # =========================
+    is_training = EPISODES > 500
+
+    # =========================
+    # AGENT INITIALIZATION
+    # =========================
+    agent = DQNAgent(
+        state_dim=STATE_DIM,
+        gamma=GAMMA,
+        epsilon=EPSILON_START if is_training else 0.0,
+        target_update_steps=10000
+    )
+
+    # =========================
+    # TRAINING MODE
+    # =========================
+    if is_training:
+        print("=== TRAINING MODE (DQN) ===")
+        
+        if dqn_exists(DQN_MODEL_PATH):
+            print("[DQN] Resuming training from saved model")
+            load_dqn(agent, DQN_MODEL_PATH)
+
+        # -------------------------
+        # EPSILON SCHEDULE (FIXED)
+        # -------------------------
+
+        rewards, steps, foods = train(
+            env=env,
+            agent=agent,
+            episodes=EPISODES,
+            max_steps=MAX_STEPS,
+            epsilon_min=EPSILON_MIN,
+            epsilon_decay=EPSILON_DECAY
+        )
+
+        plt, fig = plot_metrics(
+            rewards=rewards,
+            steps=steps,
+            foods=foods,
+            ema_window=50
+        )
+        
+        save_train_graphs(env, EPISODES, fig)
+        
+        plt.close(fig)
+        
+        save_dqn(agent, DQN_MODEL_PATH)
+
+    # =========================
+    # EVALUATION MODE
+    # =========================
+    else:
+        print("=== EVALUATION MODE (DQN) ===")
+        
+        if not dqn_exists(DQN_MODEL_PATH):
+            raise RuntimeError("No trained DQN model found. Train first.")
+
+        load_dqn(agent, DQN_MODEL_PATH)
+        agent.epsilon = 0.0
+
+        env = WormWorld(
+            width=width,
+            height=height,
+            config=env_config
+        )
+        env.reset()
+
+        evaluate_visual(
+            env=env,
+            agent=agent,
+            episodes=1,
+            max_steps=500, 
+            tick_time=0.005
+        )
 
 
 if __name__ == "__main__":

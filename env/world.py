@@ -1,4 +1,6 @@
 import random
+
+import numpy as np
 from utils.constants import ACTIONS
 
 class WormWorld:
@@ -12,19 +14,23 @@ class WormWorld:
             "energy_step_cost":int,
             "max_energy":int,
             "energy_food_gain":int
+            # "food_spawn":int
         }
         """
         self.actions = ACTIONS
         self.width = width
         self.height = height
         self.config = config
+        # self.foods = []
         
     # returns (dx, dy)    
     def reset(self):
         self.worm_x = random.randint(0, self.width - 1)
         self.worm_y = random.randint(0, self.height - 1)
         
-        self.energy = self.config["max_energy"]
+        self.energy = self.config["max_energy"]        
+        
+        # self.food_count = 0
         
         self._spawn_food()
         
@@ -43,6 +49,14 @@ class WormWorld:
             
         self.food_x = food_x
         self.food_y = food_y
+        
+        """# add to self.foods
+        # verify if not one foods over other
+        
+        self.food_count += 1
+        
+        while self.food_count < self.config["food_spawn"]:
+            self._spawn_food()"""
             
         return (food_x, food_y)
     
@@ -87,6 +101,8 @@ class WormWorld:
 
     # returns state=(dx, dy), rewards, eat, done
     def step(self, action:str):
+        dist_before = self._distance_to_food()
+
         action_name = action
         action = self.actions[action]
         self.energy -= self.config["energy_step_cost"]
@@ -135,12 +151,30 @@ class WormWorld:
         self.worm_x = new_worm_x
         self.worm_y = new_worm_y
         
-        # death by energy depletion
+        # -------------------------
+        # DISTANCE AFTER MOVE
+        # -------------------------
+        dist_after = self._distance_to_food()
+
+        # -------------------------
+        # SHAPING (CRÍTICO)
+        # -------------------------
+        # reward += np.clip(dist_before - dist_after, -1, 1) * 0.05
+        # En lugar de clip simple:
+        # SHAPING (CRÍTICO)
+        if not eat:  # Solo dar shaping si no comió
+            dist_reward = (dist_before - dist_after) * 0.2  # Más peso
+            reward += dist_reward
+        else:
+            # Bonus adicional por comer
+            reward += 5.0
+
         if self.energy <= 0:
             reward -= self.config["max_energy"]
             done = True
 
         self.last_action = action_name
-        self.prev_dist = self._distance_to_food()
+        self.prev_dist = dist_after
+
         
         return (self._get_state(), reward, eat, done)

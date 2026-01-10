@@ -1,33 +1,54 @@
 #!/bin/bash
 set -e
+set -u
 
 VENV=".venv"
 PYTHON="python3"
 
-echo "▶ Checking virtual environment..."
+# =========================
+# Parameter validation
+# =========================
 
-if [ ! -d "$VENV" ]; then
-    echo "▶ Creating virtual environment..."
-    $PYTHON -m venv $VENV
+OMIT_DEEPS=false
+
+if [[ "$1" == "dqn" ]]; then
+    MAIN_FILE="main_dqn.py"
+elif [[ "$1" == "q" ]]; then
+    MAIN_FILE="main.py"
+else
+    echo "✖ Error: missing parameter."
+    echo "Usage: ./run.sh [dqn|q]"
+    exit 1
 fi
 
-echo "▶ Activating virtual environment..."
-source $VENV/bin/activate
+if [[ "${2:-}" == "--omit-deeps" ]]; then
+    OMIT_DEEPS=true
+fi
 
-echo "▶ Upgrading pip..."
-pip install --upgrade pip
+echo "▶ System selected: ${1:-}"
+echo "▶ Main file: $MAIN_FILE"
 
-echo "▶ Installing dependencies..."
-pip install -r requirements.txt
+source setup_venv.sh
 
-echo "▶ Running main.py..."
-python main.py
+if [[ "$OMIT_DEEPS" == false ]]; then
+    echo "▶ Upgrading pip..."
+    $PYTHON -m pip install --upgrade pip
+
+    echo "▶ Installing dependencies..."
+    $PYTHON -m pip install -r requirements.txt
+fi
+
+# =========================
+# Run application
+# =========================
+echo "▶ Running $MAIN_FILE..."
+$PYTHON $MAIN_FILE
 
 echo "▶ Deactivating virtual environment..."
 deactivate
 
 echo "▶ Saving current code..."
-rm show-files-out.txt
-./show-files.sh agent env evaluation training utils config.py main.py -t py > show-files-out.txt
+rm -f show-files-out.txt
+./show-files.sh agent env evaluation training utils config.py main.py main_dqn.py -t py > show-files-out.txt
 
 echo "✔ Done."

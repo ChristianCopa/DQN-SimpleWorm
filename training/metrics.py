@@ -23,8 +23,10 @@ def plot_metrics(
     rewards,
     steps,
     foods,
-    ema_window=50
+    ema_window=50,
 ):
+    plt.ioff()
+
     episodes = range(1, len(rewards) + 1)
 
     rewards_ema = ema(rewards, ema_window)
@@ -60,5 +62,5 @@ def plot_metrics(
     axes[2].grid(True)
 
     plt.tight_layout()
-    plt.show()
-    plt.close(fig)
+    
+    return plt, fig

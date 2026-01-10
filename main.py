@@ -1,14 +1,14 @@
 import os
 
 from env.world import WormWorld
-from agent.q_agent import QAgent
-from training.train import train
+from agent.q.q_agent import QAgent
+from training.q.train import train
 from training.metrics import plot_metrics
 from utils.persistence import load_qtable, save_qtable, qtable_exists
 from evaluation.evaluate import evaluate_visual
 
 
-QTABLE_PATH = "qtable.pkl"
+QTABLE_PATH = "models/q/qtable.pkl"
 
 
 def main():
