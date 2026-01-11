@@ -40,6 +40,7 @@ Separar “comer” de “vivir”.
 
 ### Qué añadir
 - Energía basal (decae siempre)
+- Refugios y áreas seguras
 - Estados fisiológicos:
   - hambre  
   - fatiga  

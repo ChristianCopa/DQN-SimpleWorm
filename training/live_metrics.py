@@ -1,4 +1,6 @@
 import matplotlib.pyplot as plt
+from matplotlib import gridspec
+from matplotlib import rcParams
 
 
 class LiveMetricsPlot:
@@ -6,47 +8,82 @@ class LiveMetricsPlot:
         self.ema_window = ema_window
         self.episodes = episodes
 
-        self.fig, self.axes = plt.subplots(5, 1, figsize=(10, 6))
+        # -------- Reduce font size globally (70%) --------
+        rcParams.update({
+            "font.size": 7,
+            "axes.titlesize": 8,
+            "axes.labelsize": 7,
+            "legend.fontsize": 7,
+            "xtick.labelsize": 6,
+            "ytick.labelsize": 6,
+        })
+
+        # -------- Figure & Grid --------
+        self.fig = plt.figure(figsize=(12, 7))
         self.fig.suptitle("Training Metrics (Live)")
-        
+
+        gs = gridspec.GridSpec(
+            3, 2,
+            height_ratios=[1, 1, 0.35],
+            hspace=0.45,
+            wspace=0.25
+        )
+
+        # Layout:
+        # [1][2]
+        # [3][4]
+        # [   5   ]
+        self.ax_epsilon = self.fig.add_subplot(gs[0, 0])
+        self.ax_reward  = self.fig.add_subplot(gs[0, 1])
+        self.ax_steps   = self.fig.add_subplot(gs[1, 0])
+        self.ax_foods   = self.fig.add_subplot(gs[1, 1])
+        self.ax_prog    = self.fig.add_subplot(gs[2, :])
+
+        self.axes = [
+            self.ax_epsilon,
+            self.ax_reward,
+            self.ax_steps,
+            self.ax_foods,
+            self.ax_prog,
+        ]
+
         # -------- Epsilon --------
-        self.epsilon_line, = self.axes[0].plot([], [], color="purple", label="Epsilon")
-        self.axes[0].set_title("Epsilon Decay")
-        self.axes[0].set_ylim(0.0, 1.05)
-        self.axes[0].set_xlabel("Episode")
-        self.axes[0].legend()
-        self.axes[0].grid(True)
+        self.epsilon_line, = self.ax_epsilon.plot([], [], color="purple", label="Epsilon")
+        self.ax_epsilon.set_title("Epsilon Decay")
+        self.ax_epsilon.set_ylim(0.0, 1.05)
+        self.ax_epsilon.set_xlabel("Episode")
+        self.ax_epsilon.legend()
+        self.ax_epsilon.grid(True)
 
         # -------- Reward --------
-        self.reward_line, = self.axes[1].plot([], [], alpha=0.3, label="Reward")
-        self.reward_ema_line, = self.axes[1].plot([], [], label=f"EMA {ema_window}")
-        self.axes[1].set_title("Reward per Episode")
-        self.axes[1].legend()
-        self.axes[1].grid(True)
+        self.reward_line, = self.ax_reward.plot([], [], alpha=0.3, label="Reward")
+        self.reward_ema_line, = self.ax_reward.plot([], [], label=f"EMA {ema_window}")
+        self.ax_reward.set_title("Reward per Episode")
+        self.ax_reward.legend()
+        self.ax_reward.grid(True)
 
         # -------- Steps --------
-        self.steps_line, = self.axes[2].plot([], [], alpha=0.3, label="Steps")
-        self.steps_ema_line, = self.axes[2].plot([], [], label=f"EMA {ema_window}")
-        self.axes[2].set_title("Steps per Episode")
-        self.axes[2].legend()
-        self.axes[2].grid(True)
+        self.steps_line, = self.ax_steps.plot([], [], alpha=0.3, label="Steps")
+        self.steps_ema_line, = self.ax_steps.plot([], [], label=f"EMA {ema_window}")
+        self.ax_steps.set_title("Steps per Episode")
+        self.ax_steps.legend()
+        self.ax_steps.grid(True)
 
         # -------- Foods --------
-        self.foods_line, = self.axes[3].plot([], [], alpha=0.3, label="Foods")
-        self.foods_ema_line, = self.axes[3].plot([], [], label=f"EMA {ema_window}")
-        self.axes[3].set_title("Foods per Episode")
-        self.axes[3].legend()
-        self.axes[3].grid(True)
-        
-        # -------- Progress bar -----
-        self.progress = self.axes[4].barh(0,0, height=0.5)
-        self.axes[4].set_xlim(0,100)
-        self.axes[4].set_ylim(-1,1)
-        self.axes[4].set_yticks([])
-        self.axes[4].set_xlabel("Progress")
-        self.axes[4].grid(False)
+        self.foods_line, = self.ax_foods.plot([], [], alpha=0.3, label="Foods")
+        self.foods_ema_line, = self.ax_foods.plot([], [], label=f"EMA {ema_window}")
+        self.ax_foods.set_title("Foods per Episode")
+        self.ax_foods.legend()
+        self.ax_foods.grid(True)
 
-        plt.tight_layout()
+        # -------- Progress bar --------
+        self.progress = self.ax_prog.barh(0, 0, height=0.5)
+        self.ax_prog.set_xlim(0, 100)
+        self.ax_prog.set_ylim(-1, 1)
+        self.ax_prog.set_yticks([])
+        self.ax_prog.set_xlabel("Progress")
+        self.ax_prog.grid(False)
+
         plt.ion()
         plt.show()
 
@@ -82,12 +119,12 @@ class LiveMetricsPlot:
             ax.autoscale_view()
 
         # Keep epsilon axis fixed
-        self.axes[0].set_ylim(0.0, 1.05)
-        
+        self.ax_epsilon.set_ylim(0.0, 1.05)
+
         # Progress
-        progress = (episode / self.episodes)*100
+        progress = (episode / self.episodes) * 100
         self.progress[0].set_width(progress)
-        self.axes[4].set_title(f"{progress:.1f}%")
+        self.ax_prog.set_title(f"{progress:.1f}%")
 
         self.fig.canvas.draw_idle()
         plt.pause(0.001)

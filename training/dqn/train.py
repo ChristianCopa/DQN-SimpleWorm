@@ -20,6 +20,9 @@ def train(
     steps_per_episode_preview=[]
     foods_per_episode_preview=[]
     epsilons_per_episode = []
+
+    foods_per_episode_obstacles=[]
+    foods_per_episode_without_obstacles=[]
     
     plotter = LiveMetricsPlot(ema_window=50, episodes=episodes)
 
@@ -57,6 +60,11 @@ def train(
         steps_per_episode.append(steps)
         foods_per_episode.append(foods)
 
+        if env._is_with_obstacles():
+            foods_per_episode_obstacles.append(foods)
+        else:
+            foods_per_episode_without_obstacles.append(foods)
+
         if (episode + 1) % LOGS_PER == 0:
             rewards_per_episode_preview.append(total_reward)
             steps_per_episode_preview.append(steps)
@@ -81,4 +89,4 @@ def train(
                     f"Epsilon: {agent.epsilon:.3f}"
                 )
 
-    return rewards_per_episode, steps_per_episode, foods_per_episode
+    return rewards_per_episode, steps_per_episode, foods_per_episode, foods_per_episode_obstacles, foods_per_episode_without_obstacles

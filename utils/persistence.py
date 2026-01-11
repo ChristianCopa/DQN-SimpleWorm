@@ -88,10 +88,18 @@ def save_dqn(agent, path: str):
     print(f"[Persistence] DQN model saved to {path}")
 
 
-def load_dqn(agent, path: str):
+def load_dqn(agent, path: str, reset:bool):
     """
     Load DQN agent (networks + optimizer).
     """
+    if reset:
+        if os.path.exists(path):
+            os.remove(path)
+            print(f"[Persistence] DQN checkpoint deleted: {path}")
+        else:
+            print(f"[Persistence] No checkpoint to delete at {path}")
+        return  # ← clave: salir sin afectar el programa
+
     if not os.path.exists(path):
         raise FileNotFoundError(f"DQN model not found at {path}")
 

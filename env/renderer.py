@@ -25,7 +25,7 @@ class WormRenderer:
         self.im = self.ax_world.imshow(
             self.grid,
             cmap="viridis",
-            vmin=0,
+            vmin=-1,
             vmax=2
         )
 
@@ -60,9 +60,25 @@ class WormRenderer:
     # GRID UPDATE
     # =========================
     def _update_grid(self):
+        # Defensive guard (renderer should never crash)
+        if not (0 <= self.env.worm_x < self.env.width and 0 <= self.env.worm_y < self.env.height):
+            return
+
         self.grid.fill(0)
-        self.grid[self.env.food_y, self.env.food_x] = 1
+
+        # Obstacles
+        if hasattr(self.env, "obstacles"):
+            for (x, y) in self.env.obstacles:
+                if 0 <= x < self.env.width and 0 <= y < self.env.height:
+                    self.grid[y, x] = -1
+
+        # Food
+        if 0 <= self.env.food_x < self.env.width and 0 <= self.env.food_y < self.env.height:
+            self.grid[self.env.food_y, self.env.food_x] = 1
+
+        # Worm
         self.grid[self.env.worm_y, self.env.worm_x] = 2
+
 
     # =========================
     # ENERGY UPDATE
