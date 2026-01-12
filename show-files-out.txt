@@ -882,9 +882,9 @@ def evaluate_visual_presentation(
     # CONFIG
     # =========================
     labels = [
-        ("EXPERTO", "Entrenado", "#fbb23c"),
-        ("APRENDIZ", "Semi-entrenado", "#fbb23c"),
-        ("PRINCIPIANTE", "Sin entrenar", "#fbb23c"),
+        ("EXPERTO", "Entrenado (30k)", "#fbb23c"),
+        ("APRENDIZ", "Semi-entrenado (10k)", "#fbb23c"),
+        ("PRINCIPIANTE", "Minimamente-entrenado (2k)", "#fbb23c"),
     ]
 
     WORLD_CMAP = ListedColormap([
@@ -947,63 +947,83 @@ def evaluate_visual_presentation(
     # =========================
     # LOOP
     # =========================
+    # ORDEN FIJO DE PRESENTACIÓN (arriba → abajo)
+    ORDER = [0, 1, 2]  # 0=Experto, 1=Aprendiz, 2=Principiante
+
     for _ in range(max_steps):
 
-        ranking = sorted(
-            range(3),
-            key=lambda i: (-foods[i], deaths[i], -qmax_avg[i])
-        )
+        for slot_idx, agent_idx in enumerate(ORDER):
+            agent = agents[agent_idx]
+            env = envs[agent_idx]
 
-        for i in range(3):
-            rank = ranking.index(i) + 1
+            ax_world, ax_info, grid, im = axes[slot_idx]
 
-            agent = agents[i]
-            env = envs[i]
-            ax_world, ax_info, grid, im = axes[i]
-
+            # -------------------------
+            # STEP
+            # -------------------------
             state = env._get_state()
             action = agent.choose_action(state)
             next_state, reward, eat, done = env.step(action)
 
+            # -------------------------
+            # QMAX
+            # -------------------------
             s_vec = agent.encode_state(state)
             with torch.no_grad():
                 qvals = agent.q_net(
-                    torch.tensor(s_vec).unsqueeze(0)
+                    torch.tensor(s_vec, dtype=torch.float32).unsqueeze(0)
                 ).cpu().numpy()
-            qmax_avg[i] = 0.95 * qmax_avg[i] + 0.05 * np.max(qvals)
 
+            qmax_avg[agent_idx] = (
+                0.95 * qmax_avg[agent_idx] + 0.05 * np.max(qvals)
+            )
+
+            # -------------------------
+            # EAT
+            # -------------------------
             if eat:
-                foods[i] += 1
+                foods[agent_idx] += 1
                 play_beep()
 
+            # -------------------------
+            # WORLD RENDER
+            # -------------------------
             grid.fill(0)
+
             for (x, y) in env.obstacles:
                 grid[y, x] = 1
+
             grid[env.worm_y, env.worm_x] = 2
             im.set_data(grid)
 
-            if food_artists[i]:
-                food_artists[i].remove()
+            if food_artists[slot_idx]:
+                food_artists[slot_idx].remove()
+
             if food_sprite:
-                food_artists[i] = AnnotationBbox(
+                food_artists[slot_idx] = AnnotationBbox(
                     food_sprite,
                     (env.food_x, env.food_y),
                     frameon=False,
                     xycoords="data"
                 )
-                ax_world.add_artist(food_artists[i])
+                ax_world.add_artist(food_artists[slot_idx])
 
+            # -------------------------
+            # INFO PANEL
+            # -------------------------
             ax_info.clear()
             ax_info.axis("off")
 
-            title, kind, color = labels[i]
-            ax_info.text(0.05, 0.9, f"#{rank+1} {title}", color=color, weight="bold")
+            title, kind, color = labels[agent_idx]
+
+            ax_info.text(0.05, 0.9, title, color=color, weight="bold")
             ax_info.text(0.05, 0.8, kind)
 
-            ax_info.text(0.05, 0.6, f"Comió: {foods[i]}")
-            ax_info.text(0.05, 0.5, f"Muertes: {deaths[i]}")
-            ax_info.text(0.05, 0.4, f"QMax: {qmax_avg[i]:.2f}")
+            ax_info.text(0.05, 0.6, f"Comió: {foods[agent_idx]}")
+            ax_info.text(0.05, 0.5, f"Muertes: {deaths[agent_idx]}")
+            ax_info.text(0.05, 0.4, f"QMax: {qmax_avg[agent_idx]:.2f}")
 
+            # Energy bar
             ax_info.add_patch(
                 plt.Rectangle(
                     (0.05, 0.3),
@@ -1013,8 +1033,12 @@ def evaluate_visual_presentation(
                 )
             )
 
+            # -------------------------
+            # DEATH
+            # -------------------------
             if done:
-                deaths[i] += 1
+                deaths[agent_idx] += 1
+
                 if die_splash:
                     ab = AnnotationBbox(
                         die_splash,
@@ -1027,11 +1051,13 @@ def evaluate_visual_presentation(
                     ax_world.add_artist(ab)
                     plt.pause(0.5)
                     ab.remove()
-                foods[i] = 0
-                qmax_avg[i] = 0.0
+
+                foods[agent_idx] = 0
+                qmax_avg[agent_idx] = 0.0
                 env.reset()
 
         plt.pause(tick_time)
+
 
     plt.close(fig)
 
@@ -1061,12 +1087,13 @@ models
 │       ├── 2026-01-11_13-54-43.ep10000.50x50.maxE400.png
 │       ├── 2026-01-11_14-17-08.ep2000.30x30.maxE240.png
 │       ├── 2026-01-11_14-33-31.ep8000.30x30.maxE240.png
-│       └── 2026-01-11_15-07-12.ep20000.30x30.maxE240.png
+│       ├── 2026-01-11_15-07-12.ep20000.30x30.maxE240.png
+│       └── 2026-01-11_17-36-56.ep1000.30x30.maxE240.png
 └── q
     ├── qtable.bin21.5k_x_3.on10x10.pkl
     └── qtable.pkl
 
-4 directories, 23 files
+4 directories, 24 files
 
 📄 Mostrando contenido de archivos en: models
 --------------------------------
@@ -1529,6 +1556,7 @@ def parse_args():
 ===== Archivo: utils/constants.py =====
 LOGS_PER=25
 DEFAULT_EPISODES=1000 # Onlye default if --episodes is not assigned on run.sh 
+MAX_STEPS=10000
 
 ACTIONS = {
     "up":(0,-1),
@@ -1882,6 +1910,7 @@ from training.dqn.train import train
 from training.metrics import plot_metrics
 from evaluation.evaluate import evaluate_visual
 from utils.args import parse_args
+from utils.constants import MAX_STEPS
 from utils.persistence import save_dqn, load_dqn, dqn_exists, save_train_graphs
 
 DQN_MODEL_PATH = "models/dqn/dqn_worm.pt"
@@ -1892,7 +1921,6 @@ def main():
     # GLOBAL CONFIGURATION
     # =========================
     EPISODES = args.episodes           # >500 = training | <=500 = evaluation
-    MAX_STEPS = 1000
 
     # state:
     # dx, dy, delta_dist, energy,

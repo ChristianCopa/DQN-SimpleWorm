@@ -1,5 +1,6 @@
 LOGS_PER=25
 DEFAULT_EPISODES=1000 # Onlye default if --episodes is not assigned on run.sh 
+MAX_STEPS=10000
 
 ACTIONS = {
     "up":(0,-1),

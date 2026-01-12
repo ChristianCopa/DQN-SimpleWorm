@@ -5,6 +5,7 @@ from training.dqn.train import train
 from training.metrics import plot_metrics
 from evaluation.evaluate import evaluate_visual
 from utils.args import parse_args
+from utils.constants import MAX_STEPS
 from utils.persistence import save_dqn, load_dqn, dqn_exists, save_train_graphs
 
 DQN_MODEL_PATH = "models/dqn/dqn_worm.pt"
@@ -15,7 +16,6 @@ def main():
     # GLOBAL CONFIGURATION
     # =========================
     EPISODES = args.episodes           # >500 = training | <=500 = evaluation
-    MAX_STEPS = 1000
 
     # state:
     # dx, dy, delta_dist, energy,
@@ -146,7 +146,7 @@ def main():
             env_config=env_config,
             width=20,
             height=20,
-            tick_time=0.001,
+            tick_time=0.1,
             max_steps=MAX_STEPS*10000,
             presentation=True
         )

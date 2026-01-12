@@ -5,22 +5,43 @@ import matplotlib.pyplot as plt
 from matplotlib import gridspec
 from matplotlib.offsetbox import OffsetImage, AnnotationBbox
 import torch
+import pygame
+from matplotlib.colors import ListedColormap
 
 from env.world import WormWorld
 from agent.dqn.dqn_agent import DQNAgent
 from utils.persistence import load_dqn
 
+import matplotlib
+
+matplotlib.use("QtAgg")
+
 # =========================
 # SOUND (non-blocking)
 # =========================
-try:
-    import winsound
-    def play_beep():
-        winsound.Beep(1200, 80)
-except ImportError:
-    def play_beep():
-        print("\a", end="")  # fallback
+pygame.mixer.pre_init(
+    frequency=44100,
+    size=-16,
+    channels=2,
+    buffer=128   
+)
+pygame.mixer.init()
+pygame.mixer.set_num_channels(4)
 
+def load_sound(path="assets/beep.mp3", channel:int=0, volume:int=0.2):
+    if not os.path.exists(path):
+        print(f"[WARN] {path} not found")
+        return None, None
+    
+    sound = pygame.mixer.Sound(path)
+    sound.set_volume(volume)  
+    channel = pygame.mixer.Channel(channel)
+    channel.stop()
+    return sound, channel
+
+def play_sound(sound, channel):
+    if sound and channel:
+        channel.play(sound)
 
 # =========================
 # FOOD SPRITE LOADER
@@ -49,9 +70,6 @@ def evaluate_visual_presentation(
     max_steps=20_000,
     presentation=True
 ):
-    import matplotlib.pyplot as plt
-    from matplotlib import gridspec
-    from matplotlib.colors import ListedColormap
 
     plt.ion()
 
@@ -92,32 +110,65 @@ def evaluate_visual_presentation(
     # =========================
     # FIGURE (VERTICAL)
     # =========================
-    fig = plt.figure(figsize=(6, 11))
-    outer = gridspec.GridSpec(3, 1, hspace=0.03)
+    fig = plt.figure(figsize=(6, 12))
+
+
+    fig.subplots_adjust(
+        left=0.0,
+        right=1.0,
+        top=1.0,
+        bottom=0.0
+    )
+    outer = gridspec.GridSpec(
+        3, 1,
+        hspace=0.03,
+        left=0.02,
+        right=0.62,
+        top=0.98,
+        bottom=0.02
+    )
+
 
     axes = []
     food_artists = [None, None, None]
     food_sprite = load_food_sprite()
     die_splash = load_die_splash(zoom=0.18)
+    beep_sound, beep_channel = load_sound("assets/beep.mp3", 0, 0.4)
+    dead_sound, dead_channel = load_sound("assets/dead.mp3", 1, 0.1)
 
     for i in range(3):
         inner = gridspec.GridSpecFromSubplotSpec(
-            1, 2, subplot_spec=outer[i],
-            width_ratios=[3, 1], wspace=0.05
+            1, 2,
+            subplot_spec=outer[i],
+            width_ratios=[3.8, 1.2],
+            wspace=0.02
         )
 
         ax_world = fig.add_subplot(inner[0])
         ax_info = fig.add_subplot(inner[1])
+
+        ax_info.set_xlim(0, 1.15)  
+        ax_info.set_ylim(0, 1)
         ax_info.axis("off")
 
         ax_world.set_xlim(-0.5, width - 0.5)
         ax_world.set_ylim(height - 0.5, -0.5)
-        ax_world.set_aspect("auto")
+        ax_world.set_aspect("equal", adjustable="box")
+        ax_world.margins(0)
+
         ax_world.set_xticks([])
         ax_world.set_yticks([])
 
         grid = np.zeros((height, width))
-        im = ax_world.imshow(grid, cmap=WORLD_CMAP, vmin=0, vmax=2)
+        im = ax_world.imshow(
+            grid,
+            cmap=WORLD_CMAP,
+            vmin=0,
+            vmax=2,
+            interpolation="nearest",
+            origin="upper"
+        )
+
 
         axes.append((ax_world, ax_info, grid, im))
 
@@ -143,6 +194,13 @@ def evaluate_visual_presentation(
             next_state, reward, eat, done = env.step(action)
 
             # -------------------------
+            # EAT
+            # -------------------------
+            if eat:
+                play_sound(beep_sound, beep_channel)
+                foods[agent_idx] += 1
+
+            # -------------------------
             # QMAX
             # -------------------------
             s_vec = agent.encode_state(state)
@@ -154,13 +212,6 @@ def evaluate_visual_presentation(
             qmax_avg[agent_idx] = (
                 0.95 * qmax_avg[agent_idx] + 0.05 * np.max(qvals)
             )
-
-            # -------------------------
-            # EAT
-            # -------------------------
-            if eat:
-                foods[agent_idx] += 1
-                play_beep()
 
             # -------------------------
             # WORLD RENDER
@@ -198,7 +249,7 @@ def evaluate_visual_presentation(
 
             ax_info.text(0.05, 0.6, f"Comió: {foods[agent_idx]}")
             ax_info.text(0.05, 0.5, f"Muertes: {deaths[agent_idx]}")
-            ax_info.text(0.05, 0.4, f"QMax: {qmax_avg[agent_idx]:.2f}")
+            #ax_info.text(0.05, 3, f"QMax: {qmax_avg[agent_idx]:.2f}")
 
             # Energy bar
             ax_info.add_patch(
@@ -217,6 +268,7 @@ def evaluate_visual_presentation(
                 deaths[agent_idx] += 1
 
                 if die_splash:
+                    play_sound(dead_sound, dead_channel)
                     ab = AnnotationBbox(
                         die_splash,
                         (width / 2, height / 2),
@@ -224,6 +276,7 @@ def evaluate_visual_presentation(
                         xycoords="data",
                         zorder=10
                     )
+
                     ab.set_clip_path(ax_world.patch)
                     ax_world.add_artist(ab)
                     plt.pause(0.5)
