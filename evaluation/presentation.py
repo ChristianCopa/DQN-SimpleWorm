@@ -175,7 +175,7 @@ def evaluate_visual_presentation(
     # =========================
     # LOOP
     # =========================
-    # ORDEN FIJO DE PRESENTACIÓN (arriba → abajo)
+    # Fixed order of view DESC
     ORDER = [0, 1, 2]  # 0=Experto, 1=Aprendiz, 2=Principiante
 
     for _ in range(max_steps):

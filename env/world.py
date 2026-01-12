@@ -40,7 +40,7 @@ class WormWorld:
             food_x = random.randint(0, self.width - 1)
             food_y = random.randint(0, self.height - 1)
 
-            # no sobre el worm ni sobre obstáculos
+            # not over worm or obstacles
             if (food_x, food_y) == (self.worm_x, self.worm_y):
                 continue
             if (food_x, food_y) in self.obstacles:
@@ -93,7 +93,7 @@ class WormWorld:
     def _distance_to_food(self):
         dx = self.food_x - self.worm_x
         dy = self.food_y - self.worm_y
-        return abs(dx) + abs(dy)  # Manhattan (mejor que Euclidiana aquí)
+        return abs(dx) + abs(dy)  # Manhattan (> Euclidiana here)
     
     def _generate_obstacles(self):
         self.obstacles.clear()
@@ -106,7 +106,7 @@ class WormWorld:
             x = random.randint(0, self.width - 1)
             y = random.randint(0, self.height - 1)
 
-            # no bloquear gusano
+            # dont block worm
             if (x, y) == (self.worm_x, self.worm_y):
                 continue
 
@@ -216,10 +216,10 @@ class WormWorld:
         # SHAPING (CRÍTICO)
         # -------------------------
         # reward += np.clip(dist_before - dist_after, -1, 1) * 0.05
-        # En lugar de clip simple:
+        # Instead clip simple:
         # SHAPING (CRÍTICO)
-        if not eat:  # Solo dar shaping si no comió
-            dist_reward = (dist_before - dist_after) * DIST_WEIGHT  # Más peso
+        if not eat:  # Only gave shaping if doesnt eat
+            dist_reward = (dist_before - dist_after) * DIST_WEIGHT  # More weight
             reward += dist_reward
 
         if self.energy <= 0:

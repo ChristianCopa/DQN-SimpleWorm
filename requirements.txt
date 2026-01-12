@@ -9,3 +9,4 @@ pygame>=2.5
 
 tqdm>=4.66
 
+PySide6>=6.10.1

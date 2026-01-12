@@ -46,7 +46,7 @@ class WormRenderer:
         self.ax_energy.set_xticks([])
         self.ax_energy.set_ylabel("Energy")
 
-        # ⚠️ Inicializar en 0 (energy aún no existe)
+        # Initialize at 0 (energy still not exists)
         self.energy_bar = self.ax_energy.bar(
             0.5,
             0,
@@ -85,7 +85,7 @@ class WormRenderer:
     # =========================
     def _update_energy(self):
         if not hasattr(self.env, "energy"):
-            return  # todavía no hay estado válido
+            return  
 
         energy = self.env.energy
         self.energy_bar.set_height(energy)
